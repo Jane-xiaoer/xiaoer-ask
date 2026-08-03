@@ -228,7 +228,7 @@ async function askDirectStream(body, aiBubble) {
   const url = `${API_BASE}/models/${MODEL}:streamGenerateContent?alt=sse&key=${API_KEY}`;
   const resp = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Xiaoer-Tool": "xiaoer-ask" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }).catch((e) => { throw new Error(`网络错误: ${e.message}`); });
   if (!resp.ok) {
