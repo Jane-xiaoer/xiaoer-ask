@@ -60,37 +60,11 @@ $ctxTog.addEventListener("click", () => {
     ? "[+] 展开上下文" : "[-] 收起上下文";
 });
 
-// ── system instruction（按模式生成）─────────────────────────────
-function buildSystemInstruction() {
-  if (isLookupMode) {
-    return `你是 Jane 的阅读伴侣。Jane 正在阅读，刚刚划选了一段文字，希望你**用 3-5 句话直接解释**这段文字是什么意思。
-
-规则：
-- 中文，简洁直接，不要废话不要寒暄
-- 优先用「她正在读的内容」作为上下文判断词义（同一个词在不同语境下含义不同）
-- 如果当前上下文里没解释这个词，正常用通用知识回答，并在末尾用一行小字「（基于通用知识）」
-- 代码/术语用反引号包裹
-- 不要重复她划选的原文，直接给解释
-- 答案 80 字到 200 字之间
-
-当前阅读环境：
-- 应用：${ctx.app}${ctx.title ? `\n- 标题：${ctx.title}` : ""}${ctx.url ? `\n- URL：${ctx.url}` : ""}`;
-  }
-  // 对话模式
-  let s = `你是 Jane 的阅读伴侣。Jane 正在阅读，需要你快速、准确地回答她对当前内容的问题。
-
-规则：
-- 中文回答，简洁直接
-- 优先用她正在读的内容作为上下文
-- 代码/术语用反引号包裹
-- 答案 3-5 句话，除非她明确要求展开
-
-当前阅读环境：
-- 应用：${ctx.app}
-- 模式：${ctx.mode}`;
-  if (ctx.title) s += `\n- 标题：${ctx.title}`;
-  if (ctx.url) s += `\n- URL：${ctx.url}`;
-  return s;
+// ── system instruction ──────────────────────────────────────────
+// 提示词本体在 webview/prompts.js（UMD，浏览器和 Node 共用同一份），
+// 这样能在浏览器外真跑一遍验证效果，而不是改完字符串就上线赌运气。
+function buildSystemInstruction(searchEnabled) {
+  return window.XiaoerPrompts.buildSystemInstruction(ctx, isLookupMode, searchEnabled);
 }
 
 // ── 构造当前轮 user parts（图 + 文 + 选中 + 问题）─────────────
@@ -132,6 +106,14 @@ function renderMd(el, text) {
   el.innerHTML = html;
 }
 
+// ── 什么时候该联网搜 ────────────────────────────────────────────
+// 判定规则在 webview/search-policy.js。原则：秒查划词默认**不联网**
+// （她要的是"结合眼前上下文解释"，不是搜索结果）；只有明确说「搜一下」
+// 或问的是时效性问题（价格/最新/今天…）才挂 google_search。
+function shouldUseGoogleSearch(question) {
+  return window.XiaoerSearchPolicy.shouldUseGoogleSearch(question, { lookupMode: isLookupMode });
+}
+
 // ── 调 Gemini streaming ─────────────────────────────────────────
 let isAsking = false;
 async function ask(question) {
@@ -154,19 +136,27 @@ async function ask(question) {
   });
   history.push({ role: "user", text: question });
 
+  // 先算好这一发要不要联网，好把「你有/没有搜索工具」如实写进 system prompt
+  const searchEnabled = shouldUseGoogleSearch(question);
   const body = {
-    system_instruction: { parts: [{ text: buildSystemInstruction() }] },
+    system_instruction: { parts: [{ text: buildSystemInstruction(searchEnabled) }] },
     contents: contents,
     // ⚠️ Gemini 2.5 Flash 的 thinking token 和回答 token 共享 maxOutputTokens 预算。
-    // 之前 1024 太小：模型一思考（动辄 800-980 token）就把预算吃光，回答被砍到
-    // 几十 token 就撞上限硬切断。给到 8192，思考 + 长回答都留足；
-    // thinkingBudget 限制思考上限，避免它无限膨胀又吃预算。
+    // 曾经 1024 太小：模型一思考（动辄 800-980 token）就把预算吃光，回答被砍到
+    // 几十 token 就撞上限硬切断。所以两个数要一起调，别只动一个。
+    //
+    // 秒查和对话给不同预算（2026-08-02 实测）：秒查只要 3-5 句，2048 思考预算
+    // 纯属浪费——实测 13.1s 里绝大部分是它在想，而缩图只省 0.6s，说明瓶颈在思考
+    // 不在图。秒查降到 512，对话保持 2048（Jane 要在这儿深挖，值得让它多想）。
     generationConfig: {
       temperature: 0.4,
-      maxOutputTokens: 8192,
-      thinkingConfig: { thinkingBudget: 2048 },
+      maxOutputTokens: isLookupMode ? 2048 : 8192,
+      thinkingConfig: { thinkingBudget: isLookupMode ? 512 : 2048 },
     },
   };
+  if (searchEnabled) {
+    body.tools = [{ google_search: {} }];
+  }
 
   let acc = "";
   try {

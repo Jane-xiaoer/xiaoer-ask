@@ -28,6 +28,24 @@ IMAGE_PATH=""
 URL=""
 ERR=""
 
+# ── 1.5 永远先截图 ────────────────────────────────────────────────
+# 产品规格（Jane 2026-08-02 明确）：「不管在任何地方把它唤出来，它肯定都第一
+# 时间截取当前屏幕的图」。所以截图是**无条件的第一件事**，不是抓不到文字才兜底。
+#
+# 为什么必须这样：Jane 划的词经常在图、表、代码块、PPT、PDF 里，纯文字上下文
+# 根本看不到她在看什么。旧逻辑对浏览器只 curl 抓正文、压根不截图 —— 于是模型
+# 只能拿着一堆文字瞎猜，答出来就像在复述上下文。
+#
+# 文字上下文（下面各分支抓的）不冲突，是**额外**补充：截图给"看见"，
+# 文字给"精确"（截图上的小字可能糊，正文文本不会）。两个都给，模型自己取舍。
+screencapture -x -o "$SHOT_PATH" 2>/dev/null
+if [[ -f "$SHOT_PATH" ]]; then
+  IMAGE_PATH="$SHOT_PATH"
+  log "screenshot captured (always-on)"
+else
+  log "⚠ screencapture 失败（可能缺屏幕录制权限）"
+fi
+
 # ── 2. 分支：浏览器 ─────────────────────────────────────────────────
 case "$APP" in
   "Brave Browser"|"Google Chrome"|"Arc"|"Microsoft Edge")
@@ -85,12 +103,9 @@ print(body[:8000])
     fi
   fi
 
-  # 还没东西：截图兜底
+  # 正文没抓到也无所谓——截图在最前面已经拍过了，模型看得见页面。
   if [[ -z "$TEXT" || ${#TEXT} -lt 100 ]]; then
-    log "browser fallback to screenshot"
-    screencapture -x -o "$SHOT_PATH" 2>/dev/null
-    IMAGE_PATH="$SHOT_PATH"
-    TEXT=""
+    log "browser 正文抓取不足 (${#TEXT} 字)，靠截图"
   fi
 
 # ── 3. 分支：本地文件（Typora/Obsidian/iA Writer/VSCode 等编辑器） ──
@@ -108,17 +123,13 @@ elif [[ "$APP" == "Typora" || "$APP" == "Obsidian" || "$APP" == "iA Writer" || "
   if [[ -n "$FPATH" && -r "$FPATH" ]]; then
     TEXT=$(head -c 8000 "$FPATH")
   else
-    log "file not found, screenshot fallback"
-    screencapture -x -o "$SHOT_PATH" 2>/dev/null
-    IMAGE_PATH="$SHOT_PATH"
+    log "没找到源文件，靠截图"
   fi
 
 # ── 4. 兜底：截屏喂多模态 ────────────────────────────────────────
 else
   MODE="screenshot"
-  log "screenshot mode for $APP"
-  screencapture -x -o "$SHOT_PATH" 2>/dev/null
-  IMAGE_PATH="$SHOT_PATH"
+  log "screenshot-only mode for $APP"
 fi
 
 # ── 5. 输出 JSON（用 env vars 传，避免引号转义炸） ───────────────────

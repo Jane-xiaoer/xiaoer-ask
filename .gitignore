@@ -9,6 +9,10 @@ tmp/
 *.jpg
 *.jpeg
 
+# Author's local Claude Code setup (hooks + private debug skill) — 私有边界
+# .claude/settings.json 自己声明过要 gitignore，但这条一直漏了写，补上。
+.claude/
+
 # Author's private notes (not for public)
 CLAUDE.md
 .CLAUDE.md*
